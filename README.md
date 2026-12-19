@@ -1,5 +1,14 @@
 # 通过 ADB（免 Root）读取车机全部车辆数据 — 独立实现指南
 
+> [!IMPORTANT]
+> **开源协议告知**
+> 本项目代码、文档、脚本、客户端、属性目录、协议说明和样本均按 **MIT
+> License** 发布。任何使用、复制、修改、分发、再发布本项目，或依据本项目
+> 文档/协议进行复刻、移植、集成相关代码、脚本、数据目录和实现方法的，
+> 均须遵守根目录 [LICENSE](LICENSE) 与 [NOTICE.md](NOTICE.md)：
+> 保留版权与许可声明、附上 MIT License 全文、不得删除或规避许可信息。
+> 如果你不同意，请不要使用本项目。仅用于自有/授权车辆。
+
 > 适用车型：奇瑞 SA8295 / 8155 车机（Android 13 / 11），原厂车辆服务 `com.mega.car.CarService`
 > 实测环境：SA8295 Cockpit（`ro.product.name=rocky`，Android 13，kernel 5.15.149），2026-12-19
 > 本文所有命令与代码均在实车实测通过；配套提供**可直接运行的独立桥（jar）**、**PC 客户端**、**属性目录**和**实测样本**，不依赖车机管家 App，可单独复刻。
@@ -17,7 +26,10 @@
 ├── client/car_adb_client.py            # PC 客户端（Python 标准库）：all / readable / get / sub
 ├── data/vehicle_properties.json        # 原厂属性目录：3631 条，其中 readable=true 1508 条
 ├── data/car_signals_curated.json       # 车机管家精选信号映射（190 个 key → 属性 ID，参考）
-├── SHA256SUMS.txt                     # 全部文件校验值\n└── samples/                            # 实车输出样本
+├── SHA256SUMS.txt                     # 全部文件校验值
+├── LICENSE                            # MIT License
+├── NOTICE.md                          # 开源协议告知 / 使用要求
+└── samples/                           # 实车输出样本（已脱敏）
     ├── bridge_ready.log                # READY port=23999 uid=2000 catalog=3631 readable=1508
     ├── all.txt                         # ALL 全量读取的输出（1500 条 K 行）
     ├── get.txt                         # GET 单条读取样本（含 hex 二进制、JSON、浮点）
@@ -512,10 +524,11 @@ E steering_angle {"extension":null,"relative":false,"time":1797653476211,"valid"
 
 ## 12. License
 
-本仓库自写的参考实现、客户端、构建脚本和文档采用 **MIT License**，见 [LICENSE](LICENSE)。
+本仓库自写的参考实现、客户端、构建脚本和文档采用 **MIT License**，见 [LICENSE](LICENSE)；使用要求见 [NOTICE.md](NOTICE.md)。
 
 - 原厂服务名、Binder 描述符、属性名/ID 等仅用于互操作说明；相关商标/接口权利归原厂所有；
 - 第三方组件、原厂 APK/库/签名不在本仓库；
 - 实测样本已对 VIN、SN、UUID、licenseId 等车辆标识做脱敏；
 - 使用风险自负，仅用于自有/授权车辆。
+
 
