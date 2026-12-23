@@ -1,25 +1,179 @@
-# 通过 ADB（免 Root）读取车机全部车辆数据 — 独立实现指南
+# 通过 ADB（免 Root）读取与控制车机车辆数据 — 独立实现指南
 
 > [!IMPORTANT]
 > **开源协议告知**
-> 本项目代码、文档、脚本、客户端、属性目录、协议说明和样本均按 **MIT
-> License** 发布。任何使用、复制、修改、分发、再发布本项目，或依据本项目
-> 文档/协议进行复刻、移植、集成相关代码、脚本、数据目录和实现方法的，
-> 均须遵守根目录 [LICENSE](LICENSE) 与 [NOTICE.md](NOTICE.md)：
+> 本项目根目录读取/数据桥部分按 **MIT License**（Copyright (c) 2026
+> TomatoKing-SUN）发布；`control/` 控车部分按 **MIT License**（Copyright
+> (c) 2026 ADB Car Control contributors）发布。任何使用、复制、修改、分发、
+> 再发布、复刻、移植、集成相关代码、脚本、数据目录、协议说明或实现方法
+> 的，均须遵守对应的 [LICENSE](LICENSE)、[NOTICE.md](NOTICE.md) 以及
+> [control/LICENSE](control/LICENSE)、[control/NOTICE.md](control/NOTICE.md)：
 > 保留版权与许可声明、附上 MIT License 全文、不得删除或规避许可信息。
-> 如果你不同意，请不要使用本项目。仅用于自有/授权车辆。
+> 不同意请不要使用。仅用于自有/授权车辆。
+
+> [!WARNING]
+> 根目录的读取桥是只读的；`control/` 控车部分会 **改变车窗、空调、座椅、
+> 尾门等物理状态**。控车只能在驻车、安全环境、自有/授权车辆上测试，严禁
+> 行驶中使用，测试后恢复原值。
 
 > 适用车型：奇瑞 SA8295 / 8155 车机（Android 13 / 11），原厂车辆服务 `com.mega.car.CarService`
-> 实测环境：SA8295 Cockpit（`ro.product.name=rocky`，Android 13，kernel 5.15.149），2026-12-19
-> 本文所有命令与代码均在实车实测通过；配套提供**可直接运行的独立桥（jar）**、**PC 客户端**、**属性目录**和**实测样本**，不依赖车机管家 App，可单独复刻。
+> 读取实测：SA8295 Cockpit（`ro.product.name=rocky`，Android 13，kernel 5.15.149），2026-12-19
+> 控车实测：SA8295 Cockpit（同平台），仅在该平台验证；SA8155/其他版本需自行验证。
+> 配套提供**可直接运行的独立 jar、PC 客户端、属性目录、脱敏样本和控车源码**，不依赖车机管家 App，可单独复刻。
+
+---
+
+## 项目中文详细介绍
+
+### 这个项目是什么
+
+`car-adb-data` 是一套**通过普通 ADB（uid 2000 / shell）访问奇瑞 SA8295 /
+SA8155 车机原厂车辆服务**的独立实现。它不需要 root、不刷分区、不安装系统
+App，也不需要车机管家。
+
+仓库包含两个部分：
+
+| 部分 | 位置 | 能力 |
+|---|---|---|
+| **ADB 读取 / 数据桥** | 根目录（`src/caradb`、`dist/car-adb-bridge.jar`） | `ALL` 全量读、`GET` 单条、`SUB` 实时订阅，只读 |
+| **ADB 控车** | `control/`（`control/src/adbcar`、`control/dist/adb-car-control.jar`） | `get`、`setint`、`setfloat`、空调步进、座椅记忆等，会改变车辆状态 |
+
+### 原理
+
+```text
+adb shell (uid 2000, shell 域)
+  → app_process -Djava.class.path=...jar /system/bin <MainClass>
+  → ServiceManager.getService("com.mega.car.CarService")
+  → mega.car.ICar（TX 1: getCarService("property")）
+  → mega.car.hardware.property.ICarProperty
+       TX 4: getProperty(id, area)  读取
+       TX 5: setProperty(...)       写入（仅 control/）
+```
+
+原厂服务的 SELinux 规则允许 `shell` 域访问，普通 App 的 `untrusted_app`
+域会被拦；所以本方法利用的是**系统原本开放给 adb shell 的权限**，不是
+提权漏洞。
+
+### 读取部分能做什么
+
+- 全量读取：实测 3631 条属性中约 1500 条可读，耗时约 1.4 秒；
+- 单条读取：按 property ID/名称读取，支持 hex/JSON/浮点/字符串；
+- 实时订阅：`SUB` 注册回调，持续收到 `K`（快照）/`E`（变化）事件；
+- PC 客户端：`python client/car_adb_client.py all|readable|get|sub`；
+- 只用 ADB + `app_process`，桥只监听 `127.0.0.1:23999`，通过
+  `adb forward tcp:23999 tcp:23999` 访问。
+
+快速示例：
+
+```bash
+adb push dist/car-adb-bridge.jar /data/local/tmp/car-adb-bridge.jar
+adb push data/vehicle_properties.json /data/local/tmp/vehicle_properties.json
+adb shell "nohup app_process -Djava.class.path=/data/local/tmp/car-adb-bridge.jar \
+  /system/bin caradb.CarAdbBridge 23999 /data/local/tmp/vehicle_properties.json \
+  >/data/local/tmp/car_bridge.log 2>&1 &"
+adb forward tcp:23999 tcp:23999
+python client/car_adb_client.py all --out all.txt
+```
+
+### ADB 控车部分能做什么
+
+控车独立放在 [`control/`](control/README.md)，它复用同一套 Binder 原理，
+在 `ICarProperty` 上增加了 **TX 5 `setProperty`** 写入：
+
+```bash
+adb push control/dist/adb-car-control.jar /data/local/tmp/adb-car-control.jar
+
+# 只读取一个属性（主驾空调原始值）
+adb shell 'app_process -Djava.class.path=/data/local/tmp/adb-car-control.jar \
+  /system/bin adbcar.CarPropertyCtl --get 0x0200000A --area 16'
+
+# 写整数属性（例如左前车窗 30%，注意是 HAL 原始值）
+adb shell 'app_process -Djava.class.path=/data/local/tmp/adb-car-control.jar \
+  /system/bin adbcar.CarPropertyCtl --setint 0x0C000023 30'
+
+# 空调 +0.5°C（按车型换算，内部先读后写）
+adb shell 'app_process -Djava.class.path=/data/local/tmp/adb-car-control.jar \
+  /system/bin adbcar.CarPropertyCtl --acstep 0.5 0 16 64'
+```
+
+也可以使用客户端：
+
+```bash
+python control/client/adb_car_control.py deploy
+python control/client/adb_car_control.py get 0x0200000A --area 16
+python control/client/adb_car_control.py setint 0x0C000023 30
+python control/client/adb_car_control.py acstep 0.5 0 16 64
+```
+
+控车特性：
+
+- helper 内置 **白名单 / area / 值域校验**，未知属性默认拒绝写入；
+- `--setint`/`--setfloat` 写的是 HAL 原始值，不能直接按人类单位填；
+- `--acstep` 接受人类摄氏度 delta，内部按车型换算；
+- `--daemon-tcp <port>` 只监听 127.0.0.1，用于高频操作；
+- 支持 PC Python 客户端（`control/client/adb_car_control.py`）；
+- 当前只在 **SA8295 Cockpit / Android 13** 实车验证，SA8155/其他软件版本
+  必须自行测试，原厂 Binder ABI 可能变。
+
+### 安全边界（控车必须读）
+
+- 控车是真实会改变物理部件的操作；**只在驻车、安全、自有或明确授权车辆上测试**；
+- 严禁行驶中使用；严禁开放给不可信的人；
+- 写之前先 `--get` 读原值，测试完恢复；
+- 不要绕过 helper 的白名单/值域检查；
+- 不同车型/版本可能 ABI 不兼容，错误写入可能有安全风险；
+- 本仓库不包含原厂 APK、库、签名或固件；仅用于互操作研究与授权测试。
+
+### 目录结构
+
+```text
+car-adb-data/
+├── README.md                  # 读取 + 控车总览（本文件）
+├── src/caradb/                # 读取桥 Java 源码
+├── dist/car-adb-bridge.jar    # 读取桥构建产物
+├── client/car_adb_client.py   # 读取 PC 客户端
+├── data/                      # 属性目录 / 精选信号映射
+├── samples/                   # 已脱敏的读取样本
+├── build.ps1                  # 读取桥构建
+├── control/
+│   ├── README.md              # 控车原理、Binder ABI、命令/数值表
+│   ├── src/adbcar/            # 控车 Java 源码
+│   ├── dist/adb-car-control.jar
+│   ├── client/adb_car_control.py
+│   ├── build.ps1
+│   ├── LICENSE                # MIT（ADB Car Control contributors）
+│   └── NOTICE.md              # 控车开源协议/安全告知
+├── LICENSE                    # MIT（TomatoKing-SUN，根目录）
+├── NOTICE.md                  # 根目录协议告知
+└── SHA256SUMS.txt
+```
+
+### 开源协议与使用要求
+
+- **根目录读取部分**：MIT，Copyright (c) 2026 TomatoKing-SUN；
+- **control/ 控车部分**：MIT，Copyright (c) 2026 ADB Car Control contributors；
+- 使用、复制、修改、分发、再发布、复刻、移植、集成任一目录的代码、脚本、
+  文档、目录或协议实现，须保留版权和 MIT 声明、附上 MIT 全文、不得删除
+  LICENSE/NOTICE；
+- 不同意上述要求请不要使用；
+- 原厂服务名、接口名、商标和属性目录的权利归各自权利人。
+
+### 版本
+
+- 最新：**v1.2**（新增 ADB 控车 + 中文详细介绍）
+  https://github.com/TomatoKing-SUN/car-adb-data/releases/tag/v1.2
+- 历史：v1.1（读取桥 + 开源协议告知）
+  https://github.com/TomatoKing-SUN/car-adb-data/releases/tag/v1.1
+- v1.0：首次开源读取桥
 
 ---
 
 ## 0. 文件清单
 
 ```
-开源-ADB车辆数据/
+car-adb-data/
 ├── README.md                          # 本文（原理 + Binder 协议 + 复刻步骤 + 踩坑）
+├── control/                           # ADB 控车部分（独立 README/LICENSE/NOTICE）
 ├── build.ps1                          # 一键构建独立桥：javac → d8 → car-adb-bridge.jar
 ├── src/caradb/CarAdbBridge.java        # 独立桥源码（单文件，约 500 行，无第三方依赖）
 ├── dist/car-adb-bridge.jar             # 构建产物（内含 classes.dex；app_process 直接运行）
@@ -119,7 +273,7 @@ READY port=23999 uid=2000 catalog=3631 readable=1508
 
 ### 2.3 边界
 
-- **只读**：本指南/本工具只做 `getProperty` 与 `register` 订阅，不做 `setProperty`。写属性（车窗、空调、氛围灯等）是另一套协议与权限范围，不在本文范围。
+- **根目录读取桥只读**：本指南的读取桥只做 `getProperty` 与 `register` 订阅，不做 `setProperty`。`control/` 是单独的 ADB 控车部分，按 [control/README.md](control/README.md) 使用，风险不同。
 - 不写 `/system`、`/vendor`、`/boot`，不装任何系统组件；只往 `/data/local/tmp` 放一个 jar 和一个 json（可随时删除）。
 - 依赖 ADB 通道保持可用（USB 调试开启，或本机 TCP ADB 5555 监听）。息屏/软件更新/重启可能让 adbd 或连接断开（可通过本机 TCP ADB 自动重连解决，见第 8.3 节）。
 
@@ -293,7 +447,7 @@ transact(5, data, reply, 0)
 - 单文件 Java（`src/caradb/CarAdbBridge.java`），只依赖 Android framework（`android.os.*`、`org.json`），不依赖车机管家任何代码。
 - 启动：`app_process -Djava.class.path=car-adb-bridge.jar /system/bin caradb.CarAdbBridge <port> [catalog.json]`
 - 监听 `127.0.0.1:<port>`，行协议；**多个客户端可轮流连接**（断开后服务继续运行）。
-- 只读；支持 `ALL` / `ALL_READABLE` / `GET` / `SUB` / `UNSUB` / `PING`。
+- 根目录读取桥只读；支持 `ALL` / `ALL_READABLE` / `GET` / `SUB` / `UNSUB` / `PING`。控车见 `control/`。
 
 ### 5.2 构建
 
@@ -494,14 +648,14 @@ E steering_angle {"extension":null,"relative":false,"time":1797653476211,"valid"
 10. **进程/端口管理**：`pkill -f 'caradb.CarAdbBridg[e]'`（方括号避免自杀）；桥常驻，端口别与车机管家（23888）或其投屏桥冲突；重启/更新后可能需重新拉起。
 11. **ADB 掉线**：息屏、软件更新、adbd 重启会断；用本机 TCP ADB（`persist.adb.tcp.port=5555`）+ 自动重连/回主页重连；`adb forward` 在 adb server 重启后会失效，需要重新 forward。
 12. **别在 `onTransact`/回调线程里做重活**（写盘、复杂解析）；回调里只做映射+发送。
-13. **只读**：不要尝试写属性/改系统分区；本工具/本指南只做读取。
+13. **根目录读取桥只读**：不要在本读取桥里写属性/改系统分区；控车能力仅在 `control/`，按其安全规则使用。
 
 ---
 
 ## 10. 合规与安全声明
 
 - 本指南用于**自有车辆**的车辆数据读取、研究与开源学习；`com.mega.car.CarService` / `ICarProperty` 是车机原厂非公开接口，**可能随 OTA/车型变化**，不保证跨车型/跨版本兼容。
-- 读取操作只读、不改变车辆状态；请勿将本方法用于未授权车辆或规避安全机制。
+- 根目录读取操作只读、不改变车辆状态；`control/` 控车会改变物理状态，必须驻车/授权使用；请勿将本方法用于未授权车辆或规避安全机制。
 - 不开源/分发原厂私有组件（APK、库、签名等）；本仓库只包含自写的参考实现、属性名/ID 目录与协议说明。属性目录来自车型公开可见的车辆信号定义整理，仅作互操作说明；如权利方有异议请删除。
 - 使用风险自负；涉及行车安全的数据请仅作参考，不要替代仪表显示或安全判断。
 
@@ -524,11 +678,13 @@ E steering_angle {"extension":null,"relative":false,"time":1797653476211,"valid"
 
 ## 12. License
 
-本仓库自写的参考实现、客户端、构建脚本和文档采用 **MIT License**，见 [LICENSE](LICENSE)；使用要求见 [NOTICE.md](NOTICE.md)。
+根目录读取/数据桥部分采用 **MIT License**（Copyright (c) 2026 TomatoKing-SUN），见 [LICENSE](LICENSE)；使用要求见 [NOTICE.md](NOTICE.md)。`control/` 控车部分采用 **MIT License**（Copyright (c) 2026 ADB Car Control contributors），见 [control/LICENSE](control/LICENSE) 与 [control/NOTICE.md](control/NOTICE.md)。
 
 - 原厂服务名、Binder 描述符、属性名/ID 等仅用于互操作说明；相关商标/接口权利归原厂所有；
 - 第三方组件、原厂 APK/库/签名不在本仓库；
 - 实测样本已对 VIN、SN、UUID、licenseId 等车辆标识做脱敏；
 - 使用风险自负，仅用于自有/授权车辆。
+
+
 
 

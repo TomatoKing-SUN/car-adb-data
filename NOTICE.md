@@ -1,8 +1,15 @@
 # 开源协议告知 / License Notice
 
 本项目（`TomatoKing-SUN/car-adb-data`）的代码、文档、构建脚本、客户端、
-属性目录、协议说明和样本，除另有注明外，均采用仓库根目录 **MIT License**
-发布。
+属性目录、协议说明和样本，除另有注明外，均采用 **MIT License** 发布：
+
+- 根目录读取/数据桥部分：Copyright (c) 2026 TomatoKing-SUN，见根
+  `LICENSE` 与本文件；
+- `control/` ADB 控车部分：Copyright (c) 2026 ADB Car Control contributors，
+  见 `control/LICENSE` 与 `control/NOTICE.md`。
+
+两部分都允许商用、修改和再分发，但使用任一目录的代码、文档、脚本或
+协议说明，都须遵守对应的 MIT License 与 NOTICE。
 
 ## 使用要求
 
@@ -29,7 +36,9 @@ MIT License 允许商用、修改和再分发，但**不是无条件放弃署名
 ## 合规提醒
 
 - 仅用于你本人拥有或获得明确授权的车辆；
-- 只读操作，不应修改车辆状态或规避安全机制；
+- 根目录读取/数据桥部分为只读，不修改车辆状态；
+- `control/` 控车部分会改变车窗、空调、座椅、尾门等物理状态：只在驻车、
+  安全环境测试，禁止行驶中使用，测试后恢复原值；
 - 不得用于未授权车辆、规避安全限制或非法用途；
 - 因使用本项目产生的风险由使用者自行承担。
 
